@@ -83,7 +83,7 @@ const EN = {
   '¿Restaurar la copia del {x}? Tiene {n} cartas y {h} elecciones en el historial. Sustituirá lo que tienes ahora en la app.':
     'Restore the backup from {x}? It has {n} cards and {h} picks in the history. It will replace what you have in the app now.',
   'No se pudo guardar en este dispositivo': 'Could not save on this device', 'Versión {x}': 'Version {x}',
-  'orden de la información': 'info order',
+  'fecha de salida': 'release date',
   // Ficha de carta
   'Cancelar': 'Cancel', 'Guardar': 'Save', 'Nueva carta': 'New card', 'Editar carta': 'Edit card',
   'Disponible para el sorteo': 'Available for the draw', 'Puede salir al elegir una carta.': 'It can come up when picking a card.',

@@ -3,7 +3,7 @@
 /* =========================================================
    Estado
    ========================================================= */
-const APP_VERSION = '16', APP_VERSION_NOTE = 'orden de la información';
+const APP_VERSION = '17', APP_VERSION_NOTE = 'fecha de salida';
 const KEY = 'pickup.v1';
 const BASE_GROUPS = [{ id: 'IR', name: 'Illustration Rare' }, { id: 'OT', name: 'Other' }];
 const NEW_GROUP_COLORS = ['#3f9c7a', '#b5485f', '#7d5fc2', '#d07b3a', '#3b8fa8', '#8a8f3c'];
@@ -66,8 +66,8 @@ const DEFAULT_SETTINGS = {
   notifOn: false,
   show: { num: true, set: true, dex: true, type: true, dups: true },       // al escoger una carta
   showOrder: ['num', 'set', 'type', 'dups', 'dex'],
-  showColl: { num: true, set: true, dex: true, type: true, dups: true },   // en la lista de Colección
-  showCollOrder: ['dups', 'set', 'num', 'dex', 'type'],
+  showColl: { num: true, set: true, dex: true, type: true, dups: true, date: true },   // en la lista de Colección
+  showCollOrder: ['dups', 'date', 'set', 'num', 'dex', 'type'],
   drawGroups: [],          // sorteo filtrado: vacío = todas
   drawTypes: [],
   drawSets: [],
@@ -97,7 +97,9 @@ function load() {
   for (const k of ['show', 'showColl']) s.settings[k] = Object.assign({}, DEFAULT_SETTINGS[k], s.settings[k] || {});
   for (const k of ['showOrder', 'showCollOrder']) {
     const def = DEFAULT_SETTINGS[k], cur = Array.isArray(s.settings[k]) ? s.settings[k].filter(x => def.includes(x)) : [];
-    s.settings[k] = [...new Set(cur.concat(def))];
+    // Un dato nuevo entra en su sitio por defecto, no al final, donde quedaría cortado
+    if (cur.length) def.forEach((x, i) => { if (!cur.includes(x)) cur.splice(i, 0, x); });
+    s.settings[k] = [...new Set(cur.length ? cur : def)];
   }
   const lk = s.look || {};
   s.look = Object.assign({}, DEFAULT_LOOK, lk);
@@ -237,6 +239,7 @@ function collDetails(card) {
     type: typesText(card, '/'),
     dex: card.dex && card.dex !== '-' && '#' + card.dex,
     dups: card.dups > 0 && 'Dups. ' + card.dups,
+    date: /^\d{4}-\d\d-\d\d$/.test(card.date || '') && card.date.split('-').reverse().join('/'),
   };
   return state.settings.showCollOrder.filter(k => state.settings.showColl[k] && txt[k]).map(k => txt[k]).join(' · ');
 }
@@ -983,7 +986,7 @@ $('#langSel').addEventListener('click', e => {
 });
 
 /* ----- Información de las cartas: qué se ve y en qué orden ----- */
-const SHOW_LABEL = { num: 'Nº', set: 'Expansión', type: 'Tipo', dex: 'Nº Pokédex', dups: 'Dups. (duplicados)' };
+const SHOW_LABEL = { num: 'Nº', set: 'Expansión', type: 'Tipo', dex: 'Nº Pokédex', dups: 'Dups. (duplicados)', date: 'Fecha de salida' };
 const SHOW_LISTS = [['#showPick', 'show', 'showOrder'], ['#showColl', 'showColl', 'showCollOrder']];
 // En la carta elegida el Nº Pokédex va siempre en la esquina, así que ahí no se ordena
 const showPinned = (key, k) => key === 'show' && k === 'dex';
