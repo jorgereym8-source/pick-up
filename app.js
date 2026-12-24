@@ -3,7 +3,7 @@
 /* =========================================================
    Estado
    ========================================================= */
-const APP_VERSION = '14', APP_VERSION_NOTE = 'dups. sí o no y sin zoom';
+const APP_VERSION = '15', APP_VERSION_NOTE = 'historial corregido';
 const KEY = 'pickup.v1';
 const BASE_GROUPS = [{ id: 'IR', name: 'Illustration Rare' }, { id: 'OT', name: 'Other' }];
 const NEW_GROUP_COLORS = ['#3f9c7a', '#b5485f', '#7d5fc2', '#d07b3a', '#3b8fa8', '#8a8f3c'];
@@ -218,7 +218,7 @@ function details(card) {
   if (sh.set && card.set) out.push([tr('Expansión'), card.set]);
   if (sh.type && card.type) out.push([tr('Tipo'), typesText(card, ' / ')]);
   if (sh.dex && card.dex) out.push(['Pokédex', card.dex === '-' ? '—' : '#' + card.dex]);
-  if (sh.dups) out.push(['Dups.', card.dups > 0 ? tr('SÍ') + ' - ' + card.dups : 'NO']);
+  if (sh.dups) out.push(['Dups.', card.dups > 0 ? tr('Sí') + ' - ' + card.dups : tr('No')]);
   return out;
 }
 function fmtWhen(ts) {
@@ -433,7 +433,7 @@ function renderHistory() {
 }
 function removeHistory(pred) { state.history = state.history.filter(h => !pred(h)); save(); }
 
-$('#btnHistory').addEventListener('click', () => { histSelecting = false; histSel.clear(); renderHistory(); dlgHist.showModal(); });
+$('#btnHistory').addEventListener('click', () => { histSelecting = false; histSel.clear(); renderHistory(); dlgHist.showModal(); histList.scrollTop = 0; });
 $('#btnCloseHist').addEventListener('click', () => dlgHist.close());
 $('#btnSelHist').addEventListener('click', () => { histSelecting = !histSelecting; histSel.clear(); renderHistory(); });
 histList.addEventListener('click', e => {

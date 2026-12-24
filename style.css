@@ -316,11 +316,17 @@ dialog.sheet h5 { font-size: 12px; text-transform: uppercase; letter-spacing: 1.
 .hist.selecting li { cursor: pointer; }
 .hist li.on .sel { background: var(--btn-solid); border-color: transparent; }
 .hist li.on .sel::after { content: "✓"; color: var(--btn-text); font-size: 13px; font-weight: 700; }
-.hist-actions { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0 4px; margin-top: 8px; }
+/* La lista se desplaza por dentro; la cabecera y la barra de borrar quedan fijas */
+#dlgHistory[open] { display: flex; flex-direction: column; overflow: hidden; }
+#dlgHistory .sheet-head, .hist-actions { flex: none; }
+#dlgHistory .hist { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#btnSelHist[hidden] { display: block; visibility: hidden; }
+.hist-actions { padding: 14px 0 0; }
 .by-qty { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; }
 .by-qty input { width: 64px; min-height: 40px; padding: 6px 8px; text-align: center; }
 .by-qty select { width: auto; min-height: 40px; padding: 6px 10px; }
-.by-qty .ghost { padding: 9px 14px; }
+.by-qty select { flex: 1; min-width: 0; }
+.by-qty .ghost { flex: 1 0 100%; padding: 11px 14px; }
 .hist-actions .danger { margin-top: 12px; }
 .danger.inline { margin-top: 0 !important; }
 
