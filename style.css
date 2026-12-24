@@ -16,10 +16,6 @@
   --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   --body-size: 16px;
   --bg-image: none;
-  --ir: #b8862b;
-  --ir-bg: rgba(201, 160, 70, .16);
-  --ot: #4f7bb0;
-  --ot-bg: rgba(79, 123, 176, .15);
   --danger: #d04437;
   --cw: min(58vw, 230px);
   --ch: calc(var(--cw) * 88 / 63);
@@ -124,8 +120,6 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .pcard.chosen { transform: scale(1.04); }
 
 .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px; letter-spacing: .3px; }
-.badge.IR { color: var(--ir); background: var(--ir-bg); }
-.badge.OT { color: var(--ot); background: var(--ot-bg); }
 
 .pick-btn {
   margin-top: 26px;
@@ -290,7 +284,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); }
 .search-row { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; }
 .search-row #search { margin: 0; flex: 1; }
 .icon-btn.outline { border: 1px solid var(--line); background: var(--panel); color: var(--text); position: relative; flex: none; width: 44px; height: 44px; border-radius: 12px; }
-.dot-on { position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--ir); }
+.dot-on { position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--grp-IR); }
 .coll-info { font-size: 13px; color: var(--muted); margin: 8px 4px 10px; min-height: 18px; }
 
 .pool li { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; position: relative; background: transparent; transition: transform .18s ease; }
@@ -553,3 +547,20 @@ dialog.sheet h5 { font-size: 12px; text-transform: uppercase; letter-spacing: 1.
 .acc-body .back-opt { padding: 10px 2px 8px; min-width: 0; font-size: 11px; }
 .acc-body .back-opt span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-body .back-opt .pcard { --cw: min(11.5vw, 54px); }
+
+/* ---------- Grupos, duplicados y sorteo filtrado ---------- */
+#groupFilter { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+#groupFilter::-webkit-scrollbar { display: none; }
+#groupFilter button { flex: 1 0 auto; padding-left: 12px; padding-right: 12px; }
+#cardGroup { margin-top: 6px; }
+#cardGroup button { color: var(--text); }
+#cardGroup button.on { color: var(--btn-text); }
+#cardGroup .new { border-style: dashed; color: var(--muted); }
+.new-group { display: flex; gap: 8px; margin-top: 10px; }
+.new-group[hidden], .fld[hidden], .draw-line[hidden] { display: none; }
+.new-group input { flex: 1; min-width: 0; }
+.grp-row { gap: 10px; }
+.grp-name { flex: 1; min-width: 0; border: 0; border-bottom: 1px dashed var(--line); background: none; color: inherit; font: inherit; padding: 4px 0; border-radius: 0; }
+.grp-del { width: 30px; height: 30px; flex: none; border-radius: 50%; color: var(--muted); font-size: 20px; }
+.draw-line { color: var(--text); }
+.draw-line + .next { margin-top: 4px; }

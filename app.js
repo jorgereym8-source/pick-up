@@ -3,8 +3,10 @@
 /* =========================================================
    Estado
    ========================================================= */
+const APP_VERSION = '13', APP_VERSION_NOTE = 'grupos, dups., filtro e idioma';
 const KEY = 'pickup.v1';
-const GROUP_LABEL = { IR: 'Illustration Rare', OT: 'Other' };
+const BASE_GROUPS = [{ id: 'IR', name: 'Illustration Rare' }, { id: 'OT', name: 'Other' }];
+const NEW_GROUP_COLORS = ['#3f9c7a', '#b5485f', '#7d5fc2', '#d07b3a', '#3b8fa8', '#8a8f3c'];
 const DAY_MS = 86400000;
 
 const FONTS = {
@@ -53,6 +55,7 @@ const DEFAULT_LOOK = {
   fontBody: 'system',
 };
 const DEFAULT_SETTINGS = {
+  lang: 'es',              // es | en
   schedOn: false,
   freq: 'daily',
   weekdays: [1, 2, 3, 4, 5],
@@ -61,7 +64,10 @@ const DEFAULT_SETTINGS = {
   monthDay: 1,
   times: ['20:00'],
   notifOn: false,
-  show: { num: true, set: true, dex: true, type: true },
+  show: { num: true, set: true, dex: true, type: true, dups: true },
+  drawGroups: [],          // sorteo filtrado: vacío = todas
+  drawTypes: [],
+  drawSets: [],
   colorBy: 'group',        // group | type: color de todas las cartas
   calWeeks: 8,
   spinSecs: 4,
@@ -92,6 +98,13 @@ function load() {
   s.look.transp = Object.assign({}, DEFAULT_LOOK.transp, lk.transp || {});
   s.look.groupColors = Object.assign({}, DEFAULT_LOOK.groupColors, lk.groupColors || {});
   s.look.typeColors = Object.assign({}, DEFAULT_TYPE_COLORS, lk.typeColors || {});
+  // Grupos: los dos de siempre y los que añadas
+  const extra = (Array.isArray(s.groups) ? s.groups : []).filter(g => g && /^g\w+$/.test(g.id) && g.name);
+  s.groups = BASE_GROUPS.concat(extra.map(g => ({ id: g.id, name: String(g.name) })));
+  for (const k of ['drawGroups', 'drawTypes', 'drawSets']) if (!Array.isArray(s.settings[k])) s.settings[k] = [];
+  s.settings.drawGroups = s.settings.drawGroups.filter(id => s.groups.some(g => g.id === id));
+  s.cards.forEach(c => { if (!s.groups.some(g => g.id === c.group)) c.group = 'OT'; });
+  fillGroupColors(s);
   // color por carta: auto (según Ajustes) | group | type | custom
   s.cards.forEach(c => { if (!c.colorMode) c.colorMode = c.color ? 'custom' : 'auto'; });
   s.history.forEach((h, i) => { if (!h.hid) h.hid = 'h' + h.at + '-' + i; });
@@ -112,8 +125,45 @@ function load() {
   for (const c of SEED_CARDS) if (!have.has(c.id) && !removed.has(c.id)) s.cards.push(Object.assign({ colorMode: 'auto' }, c));
   return s;
 }
+function fillGroupColors(s) {
+  s.groups.forEach((g, i) => { if (!s.look.groupColors[g.id]) s.look.groupColors[g.id] = NEW_GROUP_COLORS[i % NEW_GROUP_COLORS.length]; });
+}
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast('No se pudo guardar en este dispositivo'); }
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast(tr('No se pudo guardar en este dispositivo')); }
+}
+
+/* =========================================================
+   Idioma (textos en i18n.js; la clave es el texto en español)
+   ========================================================= */
+function tr(es, vars) {
+  let s = state.settings.lang === 'en' && EN[es] != null ? EN[es] : es;
+  if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
+  return s;
+}
+// Textos fijos de index.html: se recogen una vez, antes de pintar nada
+const STATIC_TEXT = [];
+{
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const n = walk.currentNode, m = n.data.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    if (m[2] && !n.parentElement.closest('script')) STATIC_TEXT.push(() => { n.data = m[1] + tr(m[2]) + m[3]; });
+  }
+  for (const at of ['placeholder', 'aria-label']) document.querySelectorAll(`[${at}]`).forEach(el => {
+    const es = el.getAttribute(at);
+    STATIC_TEXT.push(() => el.setAttribute(at, tr(es)));
+  });
+}
+let fmtTime, fmtDay;
+function applyLang() {
+  const en = state.settings.lang === 'en', loc = en ? 'en-GB' : 'es-ES';
+  document.documentElement.lang = en ? 'en' : 'es';
+  fmtTime = new Intl.DateTimeFormat(loc, { hour: '2-digit', minute: '2-digit' });
+  fmtDay = new Intl.DateTimeFormat(loc, { weekday: 'short', day: 'numeric', month: 'short' });
+  STATIC_TEXT.forEach(f => f());
+  const opts = TYPES.map(([t]) => `<option value="${t}">${tr(t)}</option>`).join('');
+  $('#cardType1').innerHTML = '<option value="">—</option>' + opts;
+  $('#cardType2').innerHTML = `<option value="">${tr('Ninguno')}</option>` + opts;
+  $('#appVersion').textContent = tr('Versión {x}', { x: APP_VERSION + ' · ' + tr(APP_VERSION_NOTE) });
 }
 
 /* =========================================================
@@ -140,27 +190,41 @@ function randInt(n) {
   return Math.floor(Math.random() * n);
 }
 // Solo las cartas disponibles entran en el sorteo, todas con la misma probabilidad
-function availableCards() { return state.cards.filter(c => !c.unavailable); }
+// y, si hay sorteo filtrado, solo las que cumplen el filtro
+function drawFiltered() { const s = state.settings; return !!(s.drawGroups.length || s.drawTypes.length || s.drawSets.length); }
+const sameSet = (a, b) => typeKey(a || '') === typeKey(b || '');   // «Cosmic eclipse» = «Cosmic Eclipse»
+function inDraw(c) {
+  const s = state.settings;
+  return !c.unavailable
+    && (!s.drawGroups.length || s.drawGroups.includes(c.group))
+    && (!s.drawTypes.length || cardTypes(c).some(t => s.drawTypes.includes(t)))
+    && (!s.drawSets.length || s.drawSets.some(x => sameSet(x, c.set)));
+}
+function availableCards() { return state.cards.filter(inDraw); }
 function randomCard() { const pool = availableCards(); return pool.length ? pool[randInt(pool.length)] : null; }
 function cardById(id) { return state.cards.find(c => c.id === id) || null; }
+function groupById(id) { return state.groups.find(g => g.id === id) || null; }
+function groupName(id) { return (groupById(id) || { name: '' }).name; }
+function groupTab(g) { return g.id === 'OT' ? 'Others' : g.name; }
+function badge(id) { const v = '--grp-' + id; return `<span class="badge" style="color:var(${v});background:var(${v}-bg)">${esc(groupName(id))}</span>`; }
+function typesText(card, sep) { return cardTypes(card).map(t => tr(t)).join(sep); }
 function splitName(name) {
   const m = String(name).match(/^(.*?)\s*\(([^()]*)\)\s*$/);
   return m ? [m[1], m[2]] : [name, ''];
 }
 function details(card) {
   const sh = state.settings.show, out = [];
-  if (sh.num && card.num) out.push(['Nº', card.num]);
-  if (sh.set && card.set) out.push(['Expansión', card.set]);
-  if (sh.type && card.type) out.push(['Tipo', cardTypes(card).join(' / ')]);
+  if (sh.num && card.num) out.push([tr('Nº'), card.num]);
+  if (sh.set && card.set) out.push([tr('Expansión'), card.set]);
+  if (sh.type && card.type) out.push([tr('Tipo'), typesText(card, ' / ')]);
   if (sh.dex && card.dex) out.push(['Pokédex', card.dex === '-' ? '—' : '#' + card.dex]);
+  if (sh.dups && card.dups > 0) out.push(['Dups.', String(card.dups)]);
   return out;
 }
-const fmtTime = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' });
-const fmtDay = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
 function fmtWhen(ts) {
   const d = new Date(ts);
-  if (isoDate(d) === isoDate(new Date())) return 'hoy ' + fmtTime.format(d);
-  if (isoDate(d) === isoDate(new Date(Date.now() - DAY_MS))) return 'ayer ' + fmtTime.format(d);
+  if (isoDate(d) === isoDate(new Date())) return tr('hoy {x}', { x: fmtTime.format(d) });
+  if (isoDate(d) === isoDate(new Date(Date.now() - DAY_MS))) return tr('ayer {x}', { x: fmtTime.format(d) });
   return fmtDay.format(d) + ' · ' + fmtTime.format(d);
 }
 function hexToRgb(h) {
@@ -232,10 +296,10 @@ function applyLook() {
   $('#themeColor').setAttribute('content', c.bg);
   const dark = isDark(c.bg);
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-  for (const g of ['IR', 'OT']) {
-    const gc = lk.groupColors[g], k = g.toLowerCase();
-    r.setProperty(`--${k}`, shade(gc, dark ? .3 : -.18));
-    r.setProperty(`--${k}-bg`, rgba(gc, dark ? .22 : .16));
+  for (const g of state.groups) {
+    const gc = lk.groupColors[g.id];
+    r.setProperty(`--grp-${g.id}`, shade(gc, dark ? .3 : -.18));
+    r.setProperty(`--grp-${g.id}-bg`, rgba(gc, dark ? .22 : .16));
   }
 }
 darkMQ.addEventListener?.('change', () => { if (state.look.preset === 'auto') { applyLook(); renderLookSettings(); } });
@@ -265,7 +329,7 @@ function frontHTML(card) {
     <div class="fbody">
       <p class="fname">${esc(n)}</p>
       ${code ? `<p class="fcode">${esc(code)}</p>` : ''}
-      <span class="badge ${card.group}">${GROUP_LABEL[card.group]}</span>
+      ${badge(card.group)}
       ${meta.length ? `<ul class="fmeta">${meta.map(([k, v]) => `<li><span>${esc(k)}</span><b>${esc(v)}</b></li>`).join('')}</ul>` : ''}
     </div></div>`;
 }
@@ -331,7 +395,7 @@ function spin(card, eyebrow) {
 btnPick.addEventListener('click', () => {
   if (spinning) return;
   const card = randomCard();
-  if (!card) return toast(state.cards.length ? 'No hay cartas disponibles' : 'Añade cartas a tu colección');
+  if (!card) return toast(tr(!state.cards.length ? 'Añade cartas a tu colección' : drawFiltered() ? 'Ninguna carta disponible cumple el filtro del sorteo' : 'No hay cartas disponibles'));
   addHistory(card, Date.now(), 'manual');
   save();
   spin(card, 'Your next card is…');
@@ -355,16 +419,16 @@ function renderHistory() {
     const card = cardById(h.id) || h;
     return `<li data-hid="${esc(h.hid)}" class="${histSel.has(h.hid) ? 'on' : ''}"><span class="sel"></span>${miniCard(card)}
       <div class="li-main"><div class="li-name">${esc(h.name)}</div>
-      <div class="li-sub">${GROUP_LABEL[h.group]}${h.source === 'sched' ? ' · programada' : ''}</div></div>
+      <div class="li-sub">${esc(groupName(h.group) || groupName(card.group))}${h.source === 'sched' ? ' · ' + tr('programada') : ''}</div></div>
       <span class="when">${fmtWhen(h.at)}</span></li>`;
-  }).join('') : '<li class="empty-row">Aún no hay elecciones</li>';
-  $('#btnSelHist').textContent = histSelecting ? 'Cancelar' : 'Seleccionar';
+  }).join('') : `<li class="empty-row">${tr('Aún no hay elecciones')}</li>`;
+  $('#btnSelHist').textContent = tr(histSelecting ? 'Cancelar' : 'Seleccionar');
   $('#btnSelHist').hidden = !has;
   $('#histActions').hidden = !has || histSelecting;
   $('#histSelActions').hidden = !has || !histSelecting;
-  $('#btnDelSel').textContent = `Eliminar (${histSel.size})`;
+  $('#btnDelSel').textContent = tr('Eliminar ({n})', { n: histSel.size });
   $('#btnDelSel').disabled = !histSel.size;
-  $('#btnSelAll').textContent = histSel.size === state.history.length ? 'Quitar selección' : 'Seleccionar todo';
+  $('#btnSelAll').textContent = tr(histSel.size === state.history.length ? 'Quitar selección' : 'Seleccionar todo');
   $('#histQty').max = state.history.length;
 }
 function removeHistory(pred) { state.history = state.history.filter(h => !pred(h)); save(); }
@@ -386,22 +450,22 @@ $('#btnSelAll').addEventListener('click', () => {
 });
 $('#btnDelSel').addEventListener('click', () => {
   const n = histSel.size; if (!n) return;
-  if (!confirm(`¿Eliminar ${n} ${n === 1 ? 'elección' : 'elecciones'} del historial?`)) return;
+  if (!confirm(tr('¿Eliminar {n} del historial?', { n }))) return;
   removeHistory(h => histSel.has(h.hid));
-  histSel.clear(); histSelecting = false; renderHistory(); toast('Eliminadas');
+  histSel.clear(); histSelecting = false; renderHistory(); toast(tr('Eliminadas'));
 });
 $('#btnDelQty').addEventListener('click', () => {
   const total = state.history.length;
   const n = Math.min(total, Math.max(1, parseInt($('#histQty').value, 10) || 0));
   if (!n) return;
   const which = $('#histWhich').value;
-  if (!confirm(`¿Eliminar las ${n} elecciones ${which === 'old' ? 'más antiguas' : 'más recientes'}?`)) return;
+  if (!confirm(tr(which === 'old' ? '¿Eliminar las {n} más antiguas?' : '¿Eliminar las {n} más recientes?', { n }))) return;
   // el historial está ordenado de más reciente a más antigua
   state.history = which === 'new' ? state.history.slice(n) : state.history.slice(0, total - n);
-  save(); renderHistory(); toast(`${n} eliminadas`);
+  save(); renderHistory(); toast(tr('{n} eliminadas', { n }));
 });
 $('#btnClearHist').addEventListener('click', () => {
-  if (!state.history.length || !confirm('¿Borrar todo el historial?')) return;
+  if (!state.history.length || !confirm(tr('¿Borrar todo el historial?'))) return;
   state.history = []; save(); renderHistory();
 });
 
@@ -442,9 +506,10 @@ function slotsBetween(from, until, limit = 500) {
   return out;
 }
 function nextSlot() { return slotsBetween(Date.now(), Date.now() + 800 * DAY_MS, 1)[0] || null; }
-function cardForSlot(ts) {
+// Una carta ya anunciada en el Calendario se respeta; al volver a exportar (strict) debe cumplir el filtro actual
+function cardForSlot(ts, strict) {
   const planned = state.plan[ts] && cardById(state.plan[ts]);
-  return (planned && !planned.unavailable) ? planned : randomCard();
+  return (planned && !planned.unavailable && (!strict || inDraw(planned))) ? planned : randomCard();
 }
 
 function checkSchedule() {
@@ -462,7 +527,7 @@ function checkSchedule() {
   if (last) {
     if (!spinning) {
       showTab('pick');
-      showStatic(last.card, 'Pick programado · ' + fmtTime.format(new Date(last.ts)));
+      showStatic(last.card, tr('Pick programado · {x}', { x: fmtTime.format(new Date(last.ts)) }));
     }
     notify(last.card);
   }
@@ -474,7 +539,7 @@ function renderNext() {
   let txt = '';
   if (state.settings.schedOn) {
     const n = nextSlot();
-    txt = n ? 'Próximo pick: ' + fmtDay.format(new Date(n)) + ' · ' + fmtTime.format(new Date(n)) : 'Sin próximos picks programados';
+    txt = n ? tr('Próximo pick: {x}', { x: fmtDay.format(new Date(n)) + ' · ' + fmtTime.format(new Date(n)) }) : tr('Sin próximos picks programados');
   }
   $('#nextLine').textContent = txt;
   $('#nextLine2').textContent = txt;
@@ -487,7 +552,7 @@ function notifSupported() { return 'Notification' in window; }
 function notifText(card) {
   return {
     title: `Pick up: ${card.name}`,
-    body: [GROUP_LABEL[card.group]].concat(details(card).map(([k, v]) => `${k} ${v}`)).join(' · '),
+    body: [groupName(card.group)].concat(details(card).map(([k, v]) => `${k} ${v}`)).join(' · '),
   };
 }
 async function notify(card) {
@@ -504,16 +569,17 @@ function icsDate(ts) { return new Date(ts).toISOString().replace(/[-:]/g, '').re
 function icsEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1'); }
 async function exportCalendar() {
   const s = state.settings;
-  if (!s.schedOn) return toast('Activa primero la elección automática');
-  if (!s.times.length) return toast('Añade al menos una hora');
-  if (!state.cards.length) return toast('La colección está vacía');
+  if (!s.schedOn) return toast(tr('Activa primero la elección automática'));
+  if (!s.times.length) return toast(tr('Añade al menos una hora'));
+  if (!state.cards.length) return toast(tr('La colección está vacía'));
+  if (!availableCards().length) return toast(tr(drawFiltered() ? 'Ninguna carta disponible cumple el filtro del sorteo' : 'No hay cartas disponibles'));
   const now = Date.now();
   const slots = slotsBetween(now, now + s.calWeeks * 7 * DAY_MS, 400);
-  if (!slots.length) return toast('No hay picks en ese periodo');
+  if (!slots.length) return toast(tr('No hay picks en ese periodo'));
   const appUrl = location.href.split('#')[0].split('?')[0];
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Pick up//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Pick up'];
   for (const ts of slots) {
-    const card = cardForSlot(ts);
+    const card = cardForSlot(ts, true);
     state.plan[ts] = card.id;
     const { title, body } = notifText(card);
     L.push('BEGIN:VEVENT', `UID:pickup-${ts}@pick-up`, `DTSTAMP:${icsDate(now)}`, `DTSTART:${icsDate(ts)}`,
@@ -530,7 +596,7 @@ async function exportCalendar() {
   const a = document.createElement('a'); a.href = url; a.download = 'pick-up.ics';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-  toast(`${slots.length} picks listos para el Calendario`);
+  toast(tr('{n} picks listos para el Calendario', { n: slots.length }));
 }
 
 /* =========================================================
@@ -551,6 +617,7 @@ const SORT_FN = {
 };
 
 let groupFilter = 'IR';
+function cardsText(n) { return n === 1 ? tr('1 carta') : tr('{n} cartas', { n }); }
 function visibleCards() {
   const s = state.settings, q = $('#search').value.trim().toLowerCase();
   const from = s.dexFrom === '' ? -Infinity : +s.dexFrom, to = s.dexTo === '' ? Infinity : +s.dexTo;
@@ -561,7 +628,7 @@ function visibleCards() {
     .filter(c => !s.filterTypes.length || cardTypes(c).some(t => s.filterTypes.includes(t)))
     .filter(c => s.filterAvail === 'all' || (s.filterAvail === 'no') === !!c.unavailable)
     .filter(c => !dexOn || (dexKey(c) >= from && dexKey(c) <= to))
-    .filter(c => !q || [c.name, c.set, c.num, c.dex, c.type].join(' ').toLowerCase().includes(q));
+    .filter(c => !q || [c.name, c.set, c.num, c.dex, c.type, typesText(c, ' ')].join(' ').toLowerCase().includes(q));
   if (s.sortBy !== 'custom' && SORT_FN[s.sortBy]) {
     list = list.slice().sort(SORT_FN[s.sortBy]);
     if (s.sortDir === 'desc') list.reverse();
@@ -572,29 +639,41 @@ function filtersActive() {
   const s = state.settings;
   return s.sortBy !== 'custom' || s.filterSets.length || s.filterTypes.length || s.filterAvail !== 'all' || s.dexFrom !== '' || s.dexTo !== '';
 }
+function renderGroupTabs() {
+  if (!groupById(groupFilter)) groupFilter = 'IR';
+  const count = {};
+  state.cards.forEach(c => { count[c.group] = (count[c.group] || 0) + 1; });
+  const box = $('#groupFilter'), x = box.scrollLeft;
+  box.innerHTML = state.groups.map(g =>
+    `<button type="button" data-g="${g.id}" class="${g.id === groupFilter ? 'on' : ''}">${esc(groupTab(g))} <span class="n">${count[g.id] || 0}</span></button>`).join('');
+  box.scrollLeft = x;
+}
+function selectGroup(id) {
+  groupFilter = id;
+  renderPool();
+  $('#groupFilter .on').scrollIntoView({ block: 'nearest', inline: 'center' });
+}
 function renderPool() {
   const s = state.settings;
-  const nIR = state.cards.filter(c => c.group === 'IR').length;
-  $('#nIR').textContent = nIR;
-  $('#nOT').textContent = state.cards.length - nIR;
+  renderGroupTabs();
   const list = visibleCards();
   const custom = s.sortBy === 'custom';
   $('#poolList').innerHTML = list.length ? list.map(c => `
     <li data-id="${esc(c.id)}" class="${c.unavailable ? 'unavail' : ''}">${miniCard(c)}
       <div class="li-main"><div class="li-name">${esc(c.name)}</div>
-      <div class="li-sub">${c.unavailable ? '<span class="na-tag">No disponible</span>' : ''}${esc([c.set, c.num && 'Nº ' + c.num, c.dex && c.dex !== '-' && '#' + c.dex, cardTypes(c).join('/')].filter(Boolean).join(' · '))}</div></div>
+      <div class="li-sub">${c.unavailable ? `<span class="na-tag">${tr('No disponible')}</span>` : ''}${esc([c.set, c.num && tr('Nº') + ' ' + c.num, c.dex && c.dex !== '-' && '#' + c.dex, typesText(c, '/'), c.dups > 0 && 'Dups. ' + c.dups].filter(Boolean).join(' · '))}</div></div>
       ${custom ? '<span class="grip" aria-hidden="true">⋮⋮</span>' : ''}</li>`).join('')
-    : '<li class="empty-row">Sin cartas</li>';
+    : `<li class="empty-row">${tr('Sin cartas')}</li>`;
   const info = [];
-  info.push(custom ? 'Mi orden · mantén pulsada una carta para moverla'
-    : 'Por ' + SORTS.find(x => x[0] === s.sortBy)[1].toLowerCase() + (s.sortDir === 'desc' ? ' ↓' : ' ↑'));
-  if (s.filterSets.length) info.push(s.filterSets.length === 1 ? s.filterSets[0] : `${s.filterSets.length} expansiones`);
-  if (s.filterTypes.length) info.push(s.filterTypes.join(', '));
-  if (s.filterAvail !== 'all') info.push(s.filterAvail === 'yes' ? 'disponibles' : 'no disponibles');
+  info.push(custom ? tr('Mi orden · mantén pulsada una carta para moverla')
+    : tr('Por {x}', { x: tr(SORTS.find(x => x[0] === s.sortBy)[1]).toLowerCase() }) + (s.sortDir === 'desc' ? ' ↓' : ' ↑'));
+  if (s.filterSets.length) info.push(s.filterSets.length === 1 ? s.filterSets[0] : tr('{n} expansiones', { n: s.filterSets.length }));
+  if (s.filterTypes.length) info.push(s.filterTypes.map(t => tr(t)).join(', '));
+  if (s.filterAvail !== 'all') info.push(tr(s.filterAvail === 'yes' ? 'Disponibles' : 'No disponibles').toLowerCase());
   if (s.dexFrom !== '' || s.dexTo !== '') info.push(`Pokédex ${s.dexFrom || '…'}–${s.dexTo || '…'}`);
   const na = state.cards.filter(c => c.group === groupFilter && c.unavailable).length;
-  if (na && s.filterAvail === 'all') info.push(`${na} no ${na === 1 ? 'disponible' : 'disponibles'}`);
-  if (s.filterSets.length || s.filterTypes.length || s.filterAvail !== 'all' || s.dexFrom !== '' || s.dexTo !== '' || $('#search').value.trim()) info.push(`${list.length} cartas`);
+  if (na && s.filterAvail === 'all') info.push(na === 1 ? '1 ' + tr('No disponible').toLowerCase() : tr('{n} no disponibles', { n: na }));
+  if (s.filterSets.length || s.filterTypes.length || s.filterAvail !== 'all' || s.dexFrom !== '' || s.dexTo !== '' || $('#search').value.trim()) info.push(cardsText(list.length));
   $('#collInfo').textContent = info.join(' · ');
   $('#sortDot').hidden = !filtersActive();
   $('#setList').innerHTML = [...new Set(state.cards.map(c => c.set).filter(Boolean))].map(x => `<option value="${esc(x)}">`).join('');
@@ -602,9 +681,7 @@ function renderPool() {
 $('#search').addEventListener('input', renderPool);
 $('#groupFilter').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  groupFilter = b.dataset.g;
-  $$('#groupFilter button').forEach(x => x.classList.toggle('on', x === b));
-  renderPool();
+  selectGroup(b.dataset.g);
 });
 
 /* ----- Ordenar y filtrar ----- */
@@ -612,16 +689,16 @@ const dlgSort = $('#dlgSort');
 function renderSortDialog() {
   const s = state.settings;
   $('#sortRows').innerHTML = SORTS.map(([k, label]) =>
-    `<div class="row opt ${s.sortBy === k ? 'on' : ''}" data-s="${k}"><span>${label}</span><span class="tick"></span></div>`).join('');
+    `<div class="row opt ${s.sortBy === k ? 'on' : ''}" data-s="${k}"><span>${tr(label)}</span><span class="tick"></span></div>`).join('');
   $('#sortDir').classList.toggle('hidden', s.sortBy === 'custom');
   $$('#sortDir button').forEach(b => b.classList.toggle('on', b.dataset.d === s.sortDir));
   const sets = [...new Set(state.cards.filter(c => c.group === groupFilter).map(c => c.set).filter(Boolean))].sort(coll.compare);
-  $('#setChips').innerHTML = `<button type="button" data-set="" class="${s.filterSets.length ? '' : 'on'}">Todas</button>` +
+  $('#setChips').innerHTML = `<button type="button" data-set="" class="${s.filterSets.length ? '' : 'on'}">${tr('Todas')}</button>` +
     sets.map(x => `<button type="button" data-set="${esc(x)}" class="${s.filterSets.includes(x) ? 'on' : ''}">${esc(x)}</button>`).join('');
   const types = [...new Set(state.cards.filter(c => c.group === groupFilter).flatMap(cardTypes))]
     .sort((a, b) => typeOrder({ type: a }) - typeOrder({ type: b }));
-  $('#typeChips').innerHTML = `<button type="button" data-type="" class="${s.filterTypes.length ? '' : 'on'}">Todos</button>` +
-    types.map(t => `<button type="button" data-type="${esc(t)}" class="${s.filterTypes.includes(t) ? 'on' : ''}"><i class="tdot" style="background:${state.look.typeColors[t] || '#999'}"></i>${esc(t)}</button>`).join('');
+  $('#typeChips').innerHTML = `<button type="button" data-type="" class="${s.filterTypes.length ? '' : 'on'}">${tr('Todos')}</button>` +
+    types.map(t => `<button type="button" data-type="${esc(t)}" class="${s.filterTypes.includes(t) ? 'on' : ''}"><i class="tdot" style="background:${state.look.typeColors[t] || '#999'}"></i>${esc(tr(t))}</button>`).join('');
   $$('#availFilter button').forEach(b => b.classList.toggle('on', b.dataset.a === s.filterAvail));
   $('#dexFrom').value = s.dexFrom;
   $('#dexTo').value = s.dexTo;
@@ -684,7 +761,7 @@ function startDrag() {
   if (!p) return;
   suppressClick = true;
   if (state.settings.sortBy !== 'custom') {
-    toast('Para mover cartas, elige «Mi orden» en Ordenar');
+    toast(tr('Para mover cartas, elige «Mi orden» en Ordenar'));
     return;
   }
   const items = Array.from(poolUl.querySelectorAll('li[data-id]'));
@@ -739,11 +816,40 @@ function endDrag() {
 /* ----- Añadir / editar ----- */
 const dlgCard = $('#dlgCard'), formCard = $('#formCard');
 let editingId = null, formGroup = 'IR', formColorMode = 'auto';
-const COLOR_MODE_TXT = { auto: 'Sigue lo elegido en Ajustes', group: 'Color del grupo', type: 'Color de su tipo', custom: 'Color propio de esta carta' };
-$('#cardType1').innerHTML = '<option value="">—</option>' + TYPES.map(([t]) => `<option>${t}</option>`).join('');
-$('#cardType2').innerHTML = '<option value="">Ninguno</option>' + TYPES.map(([t]) => `<option>${t}</option>`).join('');
+const COLOR_MODE_TXT = { group: 'Color del grupo', type: 'Color de su tipo', custom: 'Color propio de esta carta' };
 function formType() { return [$('#cardType1').value, $('#cardType2').value].filter(Boolean).filter((t, i, a) => a.indexOf(t) === i).join(' / '); }
-function setFormGroup(g) { formGroup = g; $$('#cardGroup button').forEach(b => b.classList.toggle('on', b.dataset.g === g)); updateColorPreview(); }
+function setFormGroup(id) {
+  formGroup = id;
+  $('#cardGroup').innerHTML = state.groups.map(g =>
+    `<button type="button" data-g="${g.id}" class="${g.id === id ? 'on' : ''}"><i class="tdot" style="background:${state.look.groupColors[g.id]}"></i>${esc(groupTab(g))}</button>`).join('') +
+    `<button type="button" class="new" id="btnNewGroup">${tr('+ Nuevo grupo')}</button>`;
+  updateColorPreview();
+}
+function showNewGroup(on) {
+  $('#newGroupRow').hidden = !on;
+  $('#newGroupName').value = '';
+  if (on) $('#newGroupName').focus();
+}
+function groupNameTaken(name, exceptId) {
+  const k = typeKey(name);
+  return state.groups.some(g => g.id !== exceptId && (typeKey(g.name) === k || typeKey(groupTab(g)) === k));
+}
+function addGroup() {
+  const name = $('#newGroupName').value.trim();
+  if (!name) { $('#newGroupName').focus(); return toast(tr('Escribe el nombre del grupo')); }
+  if (groupNameTaken(name)) return toast(tr('Ya tienes un grupo con ese nombre'));
+  const g = { id: 'g' + Date.now().toString(36), name };
+  state.groups.push(g);
+  fillGroupColors(state);
+  save(); applyLook(); renderPool();
+  setFormGroup(g.id); showNewGroup(false);
+  toast(tr('Grupo «{x}» añadido', { x: name }));
+}
+function setFormDup(on) {
+  $$('#cardDup button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'yes') === on));
+  $('#dupQtyRow').hidden = !on;
+}
+function formDups() { return $('#dupQtyRow').hidden ? 0 : Math.min(999, Math.max(1, parseInt($('#cardDups').value, 10) || 1)); }
 function setColorMode(m) {
   formColorMode = m;
   $$('#cardColorMode button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
@@ -753,13 +859,13 @@ function setColorMode(m) {
 function updateColorPreview() {
   const tmp = { group: formGroup, type: formType(), color: $('#cardColor').value, colorMode: formColorMode };
   $('#cardColorPreview').style.background = cardPaint(tmp);
-  $('#cardColorTxt').textContent = COLOR_MODE_TXT[formColorMode] +
-    (formColorMode === 'auto' ? ` (${state.settings.colorBy === 'type' ? 'tipo' : 'grupo'})` : '');
+  $('#cardColorTxt').textContent = tr(formColorMode !== 'auto' ? COLOR_MODE_TXT[formColorMode]
+    : state.settings.colorBy === 'type' ? 'Sigue lo elegido en Ajustes (tipo)' : 'Sigue lo elegido en Ajustes (grupo)');
 }
 function openCard(card) {
   editingId = card ? card.id : null;
   formCard.reset();
-  $('#cardDlgTitle').textContent = card ? 'Editar carta' : 'Nueva carta';
+  $('#cardDlgTitle').textContent = tr(card ? 'Editar carta' : 'Nueva carta');
   $('#btnDeleteCard').hidden = !card;
   $('#cardAvail').checked = !(card && card.unavailable);
   syncAvailNote();
@@ -771,17 +877,27 @@ function openCard(card) {
   $('#cardColor').value = card && card.color ? card.color : state.look.groupColors[card ? card.group : groupFilter];
   setColorMode(card ? (card.colorMode || 'auto') : 'auto');
   setFormGroup(card ? card.group : groupFilter);
+  showNewGroup(false);
+  setFormDup(!!(card && card.dups > 0));
+  $('#cardDups').value = card && card.dups > 0 ? card.dups : 1;
   dlgCard.showModal();
 }
 function syncAvailNote() {
   const on = $('#cardAvail').checked;
-  $('#availNote').textContent = on ? 'Puede salir al elegir una carta.' : 'Sigue en tu colección, pero no saldrá al elegir ni en los picks programados.';
+  $('#availNote').textContent = tr(on ? 'Puede salir al elegir una carta.' : 'Sigue en tu colección, pero no saldrá al elegir ni en los picks programados.');
   $('#availRow').classList.toggle('off', !on);
 }
 $('#cardAvail').addEventListener('change', syncAvailNote);
 $('#btnAdd').addEventListener('click', () => openCard(null));
 $('#btnCancelCard').addEventListener('click', () => dlgCard.close());
-$('#cardGroup').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setFormGroup(b.dataset.g); });
+$('#cardGroup').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'btnNewGroup') return showNewGroup($('#newGroupRow').hidden);
+  setFormGroup(b.dataset.g); showNewGroup(false);
+});
+$('#btnAddGroup').addEventListener('click', addGroup);
+$('#newGroupName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addGroup(); } });
+$('#cardDup').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setFormDup(b.dataset.v === 'yes'); });
 $('#cardColorMode').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setColorMode(b.dataset.m); });
 $('#cardColor').addEventListener('input', updateColorPreview);
 $('#cardType1').addEventListener('change', updateColorPreview);
@@ -793,29 +909,28 @@ poolUl.addEventListener('click', e => {
 formCard.addEventListener('submit', e => {
   e.preventDefault();
   const f = formCard.elements, name = f.name.value.trim();
-  if (!name) { f.name.focus(); return toast('Escribe el nombre y código'); }
+  if (!name) { f.name.focus(); return toast(tr('Escribe el nombre y código')); }
   let dex = f.dex.value.trim();
   if (/^\d+$/.test(dex)) dex = dex.padStart(4, '0');
   const data = { name, group: formGroup, num: f.num.value.trim(), set: f.set.value.trim(), dex, date: f.date.value,
     type: formType(), colorMode: formColorMode, color: formColorMode === 'custom' ? $('#cardColor').value : '',
-    unavailable: !$('#cardAvail').checked };
+    unavailable: !$('#cardAvail').checked, dups: formDups() };
   if (editingId) {
     Object.assign(cardById(editingId), data);
-    toast('Carta actualizada');
+    toast(tr('Carta actualizada'));
   } else {
-    if (state.cards.some(c => c.name.toLowerCase() === name.toLowerCase()) && !confirm('Ya tienes una carta con ese nombre. ¿Añadirla igualmente?')) return;
+    if (state.cards.some(c => c.name.toLowerCase() === name.toLowerCase()) && !confirm(tr('Ya tienes una carta con ese nombre. ¿Añadirla igualmente?'))) return;
     state.cards.push(Object.assign({ id: 'u' + Date.now().toString(36) }, data));
-    toast('Añadida a la colección');
+    toast(tr('Añadida a la colección'));
   }
-  if (groupFilter !== formGroup) $(`#groupFilter [data-g="${formGroup}"]`).click();
-  save(); renderPool(); dlgCard.close();
+  save(); dlgCard.close(); selectGroup(formGroup);
 });
 $('#btnDeleteCard').addEventListener('click', () => {
   const c = cardById(editingId); if (!c) return;
-  if (!confirm(`¿Quitar ${c.name} de la colección?`)) return;
+  if (!confirm(tr('¿Quitar {x} de la colección?', { x: c.name }))) return;
   state.cards = state.cards.filter(x => x.id !== c.id);
   if (!c.id.startsWith('u')) state.removed.push(c.id);
-  save(); renderPool(); dlgCard.close(); toast('Quitada de la colección');
+  save(); renderPool(); dlgCard.close(); toast(tr('Quitada de la colección'));
 });
 
 /* =========================================================
@@ -823,6 +938,8 @@ $('#btnDeleteCard').addEventListener('click', () => {
    ========================================================= */
 function fillSettings() {
   const s = state.settings;
+  $$('#langSel button').forEach(b => b.classList.toggle('on', b.dataset.l === s.lang));
+  renderDraw();
   $('#schedOn').checked = s.schedOn;
   $('#schedFreq').value = s.freq;
   $('#schedEvery').value = s.every;
@@ -838,6 +955,44 @@ function fillSettings() {
   renderTimes(); syncSchedUI(); renderNotifNote(); renderNext(); renderLookSettings();
   renderBackupNote();
 }
+$('#langSel').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.settings.lang = b.dataset.l;
+  save(); applyLang(); fillSettings(); renderPool();
+  if (!spinning) { showIdle(); $('#pickEyebrow').innerHTML = '&nbsp;'; }
+});
+
+/* ----- Sorteo filtrado ----- */
+const DRAW_KEYS = { group: 'drawGroups', type: 'drawTypes', set: 'drawSets' };
+function renderDraw() {
+  const s = state.settings, n = availableCards().length, on = drawFiltered();
+  const uniq = (list, extra) => [...new Set(list.concat(extra))].filter(Boolean);
+  const chips = (kind, items) => {
+    const sel = s[DRAW_KEYS[kind]];
+    return `<button type="button" data-k="${kind}" data-v="" class="${sel.length ? '' : 'on'}">${tr(kind === 'set' ? 'Todas' : 'Todos')}</button>` +
+      items.map(([v, label, color]) => `<button type="button" data-k="${kind}" data-v="${esc(v)}" class="${sel.includes(v) ? 'on' : ''}">${color ? `<i class="tdot" style="background:${color}"></i>` : ''}${esc(label)}</button>`).join('');
+  };
+  $('#drawGroups').innerHTML = chips('group', state.groups.map(g => [g.id, groupTab(g), state.look.groupColors[g.id]]));
+  $('#drawTypes').innerHTML = chips('type', uniq(state.cards.flatMap(cardTypes), s.drawTypes)
+    .sort((a, b) => typeOrder({ type: a }) - typeOrder({ type: b })).map(t => [t, tr(t), state.look.typeColors[t] || '#999']));
+  $('#drawSets').innerHTML = chips('set', uniq(s.drawSets, state.cards.map(c => c.set)).filter((x, i, a) => a.findIndex(y => sameSet(x, y)) === i).sort(coll.compare).map(x => [x, x]));
+  $('#sumDraw').textContent = on ? cardsText(n) : tr('Todas las cartas');
+  $('#drawCount').textContent = n ? tr('Entran {n} de {total} cartas.', { n, total: state.cards.length }) : tr('Ninguna carta cumple estos filtros.');
+  $('#btnDrawReset').hidden = !on;
+  // En la pantalla Pick se recuerda que hay un filtro puesto
+  $('#drawLine').hidden = !on;
+  $('#drawLine').textContent = on ? tr('Sorteo filtrado: {x}', { x: cardsText(n) }) : '';
+}
+$('#drawBox').addEventListener('click', e => {
+  const b = e.target.closest('button[data-k]'); if (!b) return;
+  const key = DRAW_KEYS[b.dataset.k], v = b.dataset.v, f = state.settings[key];
+  state.settings[key] = !v ? [] : f.includes(v) ? f.filter(x => x !== v) : [...f, v];
+  save(); renderDraw();
+});
+$('#btnDrawReset').addEventListener('click', () => {
+  Object.assign(state.settings, { drawGroups: [], drawTypes: [], drawSets: [] });
+  save(); renderDraw();
+});
 function syncSchedUI() {
   const s = state.settings;
   $('#schedFields').classList.toggle('hidden', !s.schedOn);
@@ -849,17 +1004,17 @@ function syncSchedUI() {
 function renderTimes() {
   const t = [...state.settings.times].sort();
   $('#timesList').innerHTML = t.length
-    ? t.map(x => `<span class="chip">${x}<button type="button" data-t="${x}" aria-label="Quitar ${x}">×</button></span>`).join('')
-    : '<span class="none">Sin horas</span>';
+    ? t.map(x => `<span class="chip">${x}<button type="button" data-t="${x}" aria-label="${tr('Quitar {x}', { x })}">×</button></span>`).join('')
+    : `<span class="none">${tr('Sin horas')}</span>`;
 }
 function renderNotifNote() {
   const n = $('#notifNote');
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (!notifSupported()) n.textContent = 'En iPhone, añade la app a la pantalla de inicio (Compartir → Añadir a pantalla de inicio) para poder activar las notificaciones.';
-  else if (Notification.permission === 'denied') n.textContent = 'Las notificaciones están bloqueadas. Actívalas en Ajustes del iPhone → Notificaciones → Pick up.';
-  else n.textContent = standalone
+  if (!notifSupported()) n.textContent = tr('En iPhone, añade la app a la pantalla de inicio (Compartir → Añadir a pantalla de inicio) para poder activar las notificaciones.');
+  else if (Notification.permission === 'denied') n.textContent = tr('Las notificaciones están bloqueadas. Actívalas en Ajustes del iPhone → Notificaciones → Pick up.');
+  else n.textContent = tr(standalone
     ? 'Las notificaciones de la app saltan mientras está abierta o en segundo plano reciente.'
-    : 'Abre la app desde la pantalla de inicio para recibir notificaciones.';
+    : 'Abre la app desde la pantalla de inicio para recibir notificaciones.');
 }
 function schedChanged() { save(); renderNext(); }
 
@@ -886,16 +1041,16 @@ $('#timesList').addEventListener('click', e => {
 });
 $('#notifOn').addEventListener('change', async e => {
   if (e.target.checked) {
-    if (!notifSupported()) { e.target.checked = false; renderNotifNote(); return toast('Añade la app a la pantalla de inicio'); }
+    if (!notifSupported()) { e.target.checked = false; renderNotifNote(); return toast(tr('Añade la app a la pantalla de inicio')); }
     const p = await Notification.requestPermission();
-    if (p !== 'granted') { e.target.checked = false; renderNotifNote(); return toast('Permiso de notificaciones no concedido'); }
-    state.settings.notifOn = true; toast('Notificaciones activadas');
+    if (p !== 'granted') { e.target.checked = false; renderNotifNote(); return toast(tr('Permiso de notificaciones no concedido')); }
+    state.settings.notifOn = true; toast(tr('Notificaciones activadas'));
   } else state.settings.notifOn = false;
   save(); renderNotifNote();
 });
 function renderBacks() {
   $('#backRows').innerHTML = BACKS.map(([k, label]) =>
-    `<button type="button" class="back-opt ${state.settings.backStyle === k ? 'on' : ''}" data-b="${k}">${pcard(null, k)}<span>${label}</span></button>`).join('');
+    `<button type="button" class="back-opt ${state.settings.backStyle === k ? 'on' : ''}" data-b="${k}">${pcard(null, k)}<span>${tr(label)}</span></button>`).join('');
 }
 $('#backRows').addEventListener('click', e => {
   const b = e.target.closest('[data-b]'); if (!b) return;
@@ -903,7 +1058,7 @@ $('#backRows').addEventListener('click', e => {
   save(); renderBacks(); renderSummaries();
   if (!spinning) showIdle();
 });
-function fmtSecs(v) { return String(v).replace('.', ',') + ' s'; }
+function fmtSecs(v) { return (state.settings.lang === 'en' ? String(v) : String(v).replace('.', ',')) + ' s'; }
 $('#spinSecs').addEventListener('input', e => {
   state.settings.spinSecs = +e.target.value;
   $('#spinVal').textContent = fmtSecs(e.target.value);
@@ -918,11 +1073,11 @@ $$('[data-show]').forEach(cb => cb.addEventListener('change', () => { state.sett
 function renderSummaries() {
   const lk = state.look, st = state.settings;
   const back = (BACKS.find(b => b[0] === st.backStyle) || BACKS[0])[1];
-  $('#sumCards').textContent = `${back} · ${fmtSecs(st.spinSecs)}`;
-  $('#sumCardColor').textContent = st.colorBy === 'type' ? 'Por tipo' : 'Por grupo';
+  $('#sumCards').textContent = `${tr(back)} · ${fmtSecs(st.spinSecs)}`;
+  $('#sumCardColor').textContent = tr(st.colorBy === 'type' ? 'Por tipo' : 'Por grupo');
   const pn = lk.preset === 'auto' ? 'Automático' : lk.preset === 'custom' ? 'Personal' : (PRESETS[lk.preset] || {}).name || '';
-  $('#sumTheme').textContent = `${pn} · ${lk.bgStyle === 'gradient' ? 'degradado' : 'liso'}`;
-  $('#sumAlpha').textContent = ALPHA_FIELDS.every(([k]) => !lk.transp[k]) ? 'Opaco' : ALPHA_FIELDS.map(([k]) => lk.transp[k] + '%').join(' · ');
+  $('#sumTheme').textContent = `${tr(pn)} · ${tr(lk.bgStyle === 'gradient' ? 'degradado' : 'liso')}`;
+  $('#sumAlpha').textContent = ALPHA_FIELDS.every(([k]) => !lk.transp[k]) ? tr('Opaco') : ALPHA_FIELDS.map(([k]) => lk.transp[k] + '%').join(' · ');
   const fname = k => (FONTS[k] || FONTS.system).name.replace(' (sistema)', '');
   $('#sumFonts').textContent = `${fname(lk.fontTitle)} · ${fname(lk.fontBody)}`;
 }
@@ -935,24 +1090,28 @@ function renderLookSettings() {
     const p2 = k === 'auto' ? PRESETS.oscuro : p;
     const label = k === 'auto' ? 'Automático' : k === 'custom' ? 'Personal' : p.name;
     return `<button type="button" class="preset ${lk.preset === k ? 'on' : ''}" data-p="${k}" style="background:${p.panel};color:${p.text}">
-      <span class="sw"><i style="background:${p.bg}"></i><i style="background:${p.btn}"></i><i style="background:${p.cardBack}"></i>${k === 'auto' ? `<i style="background:${p2.bg}"></i>` : ''}</span>${label}</button>`;
+      <span class="sw"><i style="background:${p.bg}"></i><i style="background:${p.btn}"></i><i style="background:${p.cardBack}"></i>${k === 'auto' ? `<i style="background:${p2.bg}"></i>` : ''}</span>${tr(label)}</button>`;
   }).join('');
   $('#colorRows').innerHTML = COLOR_FIELDS.map(([k, label]) =>
-    `<label class="row">${label}<input type="color" class="color-in" data-c="${k}" value="${cur[k]}"></label>`).join('');
+    `<label class="row">${tr(label)}<input type="color" class="color-in" data-c="${k}" value="${cur[k]}"></label>`).join('');
   $('#alphaRows').innerHTML = ALPHA_FIELDS.map(([k, label]) =>
-    `<label class="row range-row">${label}<span class="val" id="tv-${k}">${lk.transp[k]} %</span>
+    `<label class="row range-row">${tr(label)}<span class="val" id="tv-${k}">${lk.transp[k]} %</span>
       <input type="range" min="0" max="90" step="5" data-a="${k}" value="${lk.transp[k]}"></label>`).join('');
   $$('#bgStyle button').forEach(b => b.classList.toggle('on', b.dataset.v === lk.bgStyle));
-  $('#colIR').value = lk.groupColors.IR;
-  $('#colOT').value = lk.groupColors.OT;
+  $('#groupColorGroup').innerHTML = state.groups.map(g => {
+    const color = `<input type="color" class="color-in" data-gc="${g.id}" value="${lk.groupColors[g.id]}" aria-label="${esc(g.name)}">`;
+    return BASE_GROUPS.some(b => b.id === g.id) ? `<label class="row">${esc(g.name)}${color}</label>`
+      : `<div class="row grp-row"><input class="grp-name" data-gn="${g.id}" value="${esc(g.name)}" maxlength="24" autocomplete="off" aria-label="${tr('Nombre del grupo')}">${color}
+        <button type="button" class="grp-del" data-gd="${g.id}" aria-label="${esc(tr('Quitar grupo {x}', { x: g.name }))}">×</button></div>`;
+  }).join('');
   $$('#colorBy button').forEach(b => b.classList.toggle('on', b.dataset.v === state.settings.colorBy));
   $('#typeColorRows').innerHTML = TYPES.map(([t]) =>
-    `<label class="row">${t}<input type="color" class="color-in" data-tc="${t}" value="${lk.typeColors[t]}"></label>`).join('');
+    `<label class="row">${tr(t)}<input type="color" class="color-in" data-tc="${t}" value="${lk.typeColors[t]}"></label>`).join('');
   $('#groupColorGroup').classList.toggle('dim', state.settings.colorBy !== 'group');
   $('#typeColorRows').classList.toggle('dim', state.settings.colorBy !== 'type');
   const fontRows = (key) => Object.entries(FONTS).map(([k, f]) => `
     <div class="row font-opt ${lk[key] === k ? 'on' : ''}" data-font="${k}" data-key="${key}">
-      <span class="sample" style="font-family:${f.css.replace(/"/g, '&quot;')}">${key === 'fontTitle' ? 'Pick Your Card' : 'Starly · Illustration Rare'}<small>${f.name}</small></span>
+      <span class="sample" style="font-family:${f.css.replace(/"/g, '&quot;')}">${key === 'fontTitle' ? 'Pick Your Card' : 'Starly · Illustration Rare'}<small>${f.name.replace(' (sistema)', tr(' (sistema)'))}</small></span>
       <span class="tick"></span></div>`).join('');
   $('#fontTitleRows').innerHTML = fontRows('fontTitle');
   $('#fontBodyRows').innerHTML = fontRows('fontBody');
@@ -971,11 +1130,32 @@ $('#colorRows').addEventListener('input', e => {
   $$('#presets .preset').forEach(p => p.classList.toggle('on', p.dataset.p === 'custom'));
 });
 $('#colorRows').addEventListener('change', () => { save(); renderLookSettings(); });
-for (const g of ['IR', 'OT']) {
-  const el = $('#col' + g);
-  el.addEventListener('input', () => { state.look.groupColors[g] = el.value; applyLook(); });
-  el.addEventListener('change', () => { save(); renderPool(); });
-}
+$('#groupColorGroup').addEventListener('input', e => {
+  const id = e.target.dataset.gc; if (!id) return;
+  state.look.groupColors[id] = e.target.value; applyLook();
+});
+$('#groupColorGroup').addEventListener('change', e => {
+  const id = e.target.dataset.gn;
+  if (id) {
+    const g = groupById(id), name = e.target.value.trim();
+    if (!name || groupNameTaken(name, id)) {
+      e.target.value = g.name;
+      return toast(tr(name ? 'Ya tienes un grupo con ese nombre' : 'Escribe el nombre del grupo'));
+    }
+    g.name = name;
+  }
+  save(); renderPool(); renderDraw();
+});
+$('#groupColorGroup').addEventListener('click', e => {
+  const b = e.target.closest('[data-gd]'); if (!b) return;
+  const g = groupById(b.dataset.gd), n = state.cards.filter(c => c.group === g.id).length;
+  if (n) return toast(n === 1 ? tr('Ese grupo tiene 1 carta. Muévela antes a otro grupo') : tr('Ese grupo tiene {n} cartas. Muévelas antes a otro grupo', { n }));
+  if (!confirm(tr('¿Quitar el grupo «{x}»?', { x: g.name }))) return;
+  state.groups = state.groups.filter(x => x.id !== g.id);
+  delete state.look.groupColors[g.id];
+  state.settings.drawGroups = state.settings.drawGroups.filter(x => x !== g.id);
+  save(); renderLookSettings(); renderPool(); renderDraw(); toast(tr('Grupo quitado'));
+});
 $('#colorBy').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   state.settings.colorBy = b.dataset.v;
@@ -1003,8 +1183,10 @@ document.addEventListener('click', e => {
   lookChanged(); renderLookSettings();
 });
 $('#btnResetLook').addEventListener('click', () => {
-  if (!confirm('¿Volver a la apariencia original?')) return;
+  if (!confirm(tr('¿Volver a la apariencia original?'))) return;
   state.look = JSON.parse(JSON.stringify(DEFAULT_LOOK));
+  state.look.typeColors = Object.assign({}, DEFAULT_TYPE_COLORS);
+  fillGroupColors(state);
   lookChanged(); renderLookSettings();
 });
 
@@ -1026,9 +1208,9 @@ async function exportBackup() {
       try { ok = navigator.canShare({ files: [file] }); } catch (e) {}
       if (!ok) continue;
       try {
-        await navigator.share({ files: [file], title: 'Copia de seguridad de Pick up' });
-        markBackup(); toast('Copia lista');
-      } catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir la copia'); }
+        await navigator.share({ files: [file], title: tr('Copia de seguridad de Pick up') });
+        markBackup(); toast(tr('Copia lista'));
+      } catch (e) { if (e.name !== 'AbortError') toast(tr('No se pudo compartir la copia')); }
       return;
     }
   }
@@ -1036,13 +1218,13 @@ async function exportBackup() {
   const a = document.createElement('a'); a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  markBackup(); toast('Copia descargada');
+  markBackup(); toast(tr('Copia descargada'));
 }
 function markBackup() { state.lastBackup = Date.now(); save(); renderBackupNote(); }
 function renderBackupNote() {
   $('#backupNote').textContent = state.lastBackup
-    ? 'Última copia: ' + fmtDay.format(new Date(state.lastBackup)) + ' · ' + fmtTime.format(new Date(state.lastBackup))
-    : 'Aún no has hecho ninguna copia.';
+    ? tr('Última copia: {x}', { x: fmtDay.format(new Date(state.lastBackup)) + ' · ' + fmtTime.format(new Date(state.lastBackup)) })
+    : tr('Aún no has hecho ninguna copia.');
 }
 $('#btnImport').addEventListener('click', () => $('#fileImport').click());
 $('#fileImport').addEventListener('change', async e => {
@@ -1050,15 +1232,17 @@ $('#fileImport').addEventListener('change', async e => {
   if (!f) return;
   let s;
   try { s = JSON.parse(await f.text()); if (!Array.isArray(s.cards)) throw new Error(); }
-  catch (err) { return toast('Ese archivo no es una copia de Pick up'); }
-  const when = s.exportedAt ? ' del ' + fmtDay.format(new Date(s.exportedAt)) : '';
-  if (!confirm(`¿Restaurar la copia${when}? Tiene ${s.cards.length} cartas y ${(s.history || []).length} elecciones en el historial. Sustituirá lo que tienes ahora en la app.`)) return;
+  catch (err) { return toast(tr('Ese archivo no es una copia de Pick up')); }
+  if (!confirm(tr(s.exportedAt
+    ? '¿Restaurar la copia del {x}? Tiene {n} cartas y {h} elecciones en el historial. Sustituirá lo que tienes ahora en la app.'
+    : '¿Restaurar la copia? Tiene {n} cartas y {h} elecciones en el historial. Sustituirá lo que tienes ahora en la app.',
+    { x: s.exportedAt && fmtDay.format(new Date(s.exportedAt)), n: s.cards.length, h: (s.history || []).length }))) return;
   delete s.app; delete s.exportedAt;
   const lastBackup = state.lastBackup;
   localStorage.setItem(KEY, JSON.stringify(s));
   state = load(); state.lastBackup = state.lastBackup || lastBackup; save();
-  applyLook(); fillSettings(); renderPool(); showIdle(); renderNext();
-  toast('Copia restaurada');
+  applyLang(); applyLook(); fillSettings(); renderPool(); showIdle(); renderNext();
+  toast(tr('Copia restaurada'));
 });
 
 /* =========================================================
@@ -1070,7 +1254,6 @@ function toast(msg) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400);
 }
 
-const APP_VERSION = '12 · copias en iCloud';
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
   // Cuando llega una versión nueva, recarga una vez para mostrarla
@@ -1078,11 +1261,12 @@ if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
 }
-$('#appVersion').textContent = 'Versión ' + APP_VERSION;
+applyLang();
 applyLook();
 showIdle();
 save();
 renderPool();
+renderDraw();
 checkSchedule();
 setInterval(checkSchedule, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSchedule(); });

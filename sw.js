@@ -1,5 +1,5 @@
-const CACHE = 'pickup-v12';
-const ASSETS = ['./', 'index.html', 'style.css?v=12', 'app.js?v=12', 'cards.js?v=12', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
+const CACHE = 'pickup-v13';
+const ASSETS = ['./', 'index.html', 'style.css?v=13', 'app.js?v=13', 'cards.js?v=13', 'i18n.js?v=13', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
