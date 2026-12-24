@@ -3,7 +3,7 @@
 /* =========================================================
    Estado
    ========================================================= */
-const APP_VERSION = '13', APP_VERSION_NOTE = 'grupos, dups., filtro e idioma';
+const APP_VERSION = '14', APP_VERSION_NOTE = 'dups. sí o no y sin zoom';
 const KEY = 'pickup.v1';
 const BASE_GROUPS = [{ id: 'IR', name: 'Illustration Rare' }, { id: 'OT', name: 'Other' }];
 const NEW_GROUP_COLORS = ['#3f9c7a', '#b5485f', '#7d5fc2', '#d07b3a', '#3b8fa8', '#8a8f3c'];
@@ -218,7 +218,7 @@ function details(card) {
   if (sh.set && card.set) out.push([tr('Expansión'), card.set]);
   if (sh.type && card.type) out.push([tr('Tipo'), typesText(card, ' / ')]);
   if (sh.dex && card.dex) out.push(['Pokédex', card.dex === '-' ? '—' : '#' + card.dex]);
-  if (sh.dups && card.dups > 0) out.push(['Dups.', String(card.dups)]);
+  if (sh.dups) out.push(['Dups.', card.dups > 0 ? tr('SÍ') + ' - ' + card.dups : 'NO']);
   return out;
 }
 function fmtWhen(ts) {

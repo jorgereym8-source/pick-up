@@ -41,9 +41,10 @@ const EN = {
   'No hay cartas disponibles': 'No cards available', 'Añade cartas a tu colección': 'Add cards to your collection',
   // Mostrar
   'Al escoger una carta, mostrar': 'When a card is picked, show', 'Nº': 'No.', 'Expansión': 'Expansion', 'Nº Pokédex': 'Pokédex No.', 'Tipo': 'Type',
+  'SÍ': 'YES',
   'Dups. (duplicados)': 'Dups. (duplicates)',
-  'El nombre con su código y el grupo salen siempre. «Dups.» solo sale en las cartas que tienen duplicados.':
-    'The name with its code and the group are always shown. “Dups.” only appears on cards that have duplicates.',
+  'El nombre con su código y el grupo salen siempre. «Dups.» pone NO si la carta no tiene duplicados, o SÍ y cuántos.':
+    'The name with its code and the group are always shown. “Dups.” says NO if the card has no duplicates, or YES and how many.',
   // Personalización
   'Personalización': 'Customization', 'Diseño de las cartas': 'Card design',
   'El diseño «Clásico» usa el color «Reverso de las cartas» de Tema y colores.': 'The “Classic” design uses the “Card back” color in Theme and colors.',
@@ -80,7 +81,7 @@ const EN = {
   '¿Restaurar la copia del {x}? Tiene {n} cartas y {h} elecciones en el historial. Sustituirá lo que tienes ahora en la app.':
     'Restore the backup from {x}? It has {n} cards and {h} picks in the history. It will replace what you have in the app now.',
   'No se pudo guardar en este dispositivo': 'Could not save on this device', 'Versión {x}': 'Version {x}',
-  'grupos, dups., filtro e idioma': 'groups, dups., filter and language',
+  'dups. sí o no y sin zoom': 'dups. yes or no, and no zoom',
   // Ficha de carta
   'Cancelar': 'Cancel', 'Guardar': 'Save', 'Nueva carta': 'New card', 'Editar carta': 'Edit card',
   'Disponible para el sorteo': 'Available for the draw', 'Puede salir al elegir una carta.': 'It can come up when picking a card.',
