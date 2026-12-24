@@ -42,8 +42,11 @@ const EN = {
   // Mostrar
   'Al escoger una carta, mostrar': 'When a card is picked, show', 'Nº': 'No.', 'Expansión': 'Expansion', 'Nº Pokédex': 'Pokédex No.', 'Tipo': 'Type',
   'Dups. (duplicados)': 'Dups. (duplicates)',
-  'El nombre con su código y el grupo salen siempre. «Dups.» pone No si la carta no tiene duplicados, o Sí y cuántos.':
-    'The name with its code and the group are always shown. “Dups.” says No if the card has no duplicates, or Yes and how many.',
+  'Mantén pulsada una línea y arrástrala para cambiar el orden. El nombre con su código y el grupo salen siempre.':
+    'Press and hold a line and drag it to change the order. The name with its code and the group are always shown.',
+  'En la colección, mostrar': 'In the collection, show', 'en la esquina': 'in the corner',
+  'Es la línea que sale debajo del nombre de cada carta. Lo primero de la lista se ve siempre; lo último puede quedar cortado. Aquí «Dups.» solo sale en las cartas que tienen duplicados.':
+    'This is the line below each card’s name. The first items are always visible; the last ones may be cut off. Here “Dups.” only appears on cards that have duplicates.',
   // Personalización
   'Personalización': 'Customization', 'Diseño de las cartas': 'Card design',
   'El diseño «Clásico» usa el color «Reverso de las cartas» de Tema y colores.': 'The “Classic” design uses the “Card back” color in Theme and colors.',
@@ -80,7 +83,7 @@ const EN = {
   '¿Restaurar la copia del {x}? Tiene {n} cartas y {h} elecciones en el historial. Sustituirá lo que tienes ahora en la app.':
     'Restore the backup from {x}? It has {n} cards and {h} picks in the history. It will replace what you have in the app now.',
   'No se pudo guardar en este dispositivo': 'Could not save on this device', 'Versión {x}': 'Version {x}',
-  'historial corregido': 'history fixed',
+  'orden de la información': 'info order',
   // Ficha de carta
   'Cancelar': 'Cancel', 'Guardar': 'Save', 'Nueva carta': 'New card', 'Editar carta': 'Edit card',
   'Disponible para el sorteo': 'Available for the draw', 'Puede salir al elegir una carta.': 'It can come up when picking a card.',

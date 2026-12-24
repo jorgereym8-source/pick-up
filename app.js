@@ -3,7 +3,7 @@
 /* =========================================================
    Estado
    ========================================================= */
-const APP_VERSION = '15', APP_VERSION_NOTE = 'historial corregido';
+const APP_VERSION = '16', APP_VERSION_NOTE = 'orden de la información';
 const KEY = 'pickup.v1';
 const BASE_GROUPS = [{ id: 'IR', name: 'Illustration Rare' }, { id: 'OT', name: 'Other' }];
 const NEW_GROUP_COLORS = ['#3f9c7a', '#b5485f', '#7d5fc2', '#d07b3a', '#3b8fa8', '#8a8f3c'];
@@ -64,7 +64,10 @@ const DEFAULT_SETTINGS = {
   monthDay: 1,
   times: ['20:00'],
   notifOn: false,
-  show: { num: true, set: true, dex: true, type: true, dups: true },
+  show: { num: true, set: true, dex: true, type: true, dups: true },       // al escoger una carta
+  showOrder: ['num', 'set', 'type', 'dups', 'dex'],
+  showColl: { num: true, set: true, dex: true, type: true, dups: true },   // en la lista de Colección
+  showCollOrder: ['dups', 'set', 'num', 'dex', 'type'],
   drawGroups: [],          // sorteo filtrado: vacío = todas
   drawTypes: [],
   drawSets: [],
@@ -91,7 +94,11 @@ function load() {
   s.history = s.history || [];
   s.plan = s.plan || {};
   s.settings = Object.assign({}, DEFAULT_SETTINGS, s.settings || {});
-  s.settings.show = Object.assign({}, DEFAULT_SETTINGS.show, s.settings.show || {});
+  for (const k of ['show', 'showColl']) s.settings[k] = Object.assign({}, DEFAULT_SETTINGS[k], s.settings[k] || {});
+  for (const k of ['showOrder', 'showCollOrder']) {
+    const def = DEFAULT_SETTINGS[k], cur = Array.isArray(s.settings[k]) ? s.settings[k].filter(x => def.includes(x)) : [];
+    s.settings[k] = [...new Set(cur.concat(def))];
+  }
   const lk = s.look || {};
   s.look = Object.assign({}, DEFAULT_LOOK, lk);
   s.look.colors = Object.assign({}, DEFAULT_LOOK.colors, lk.colors || {});
@@ -213,13 +220,25 @@ function splitName(name) {
   return m ? [m[1], m[2]] : [name, ''];
 }
 function details(card) {
-  const sh = state.settings.show, out = [];
-  if (sh.num && card.num) out.push([tr('Nº'), card.num]);
-  if (sh.set && card.set) out.push([tr('Expansión'), card.set]);
-  if (sh.type && card.type) out.push([tr('Tipo'), typesText(card, ' / ')]);
-  if (sh.dex && card.dex) out.push(['Pokédex', card.dex === '-' ? '—' : '#' + card.dex]);
-  if (sh.dups) out.push(['Dups.', card.dups > 0 ? tr('Sí') + ' - ' + card.dups : tr('No')]);
-  return out;
+  const row = {
+    num: card.num && [tr('Nº'), card.num],
+    set: card.set && [tr('Expansión'), card.set],
+    type: card.type && [tr('Tipo'), typesText(card, ' / ')],
+    dex: card.dex && ['Pokédex', card.dex === '-' ? '—' : '#' + card.dex],
+    dups: ['Dups.', card.dups > 0 ? tr('Sí') + ' - ' + card.dups : tr('No')],
+  };
+  return state.settings.showOrder.filter(k => state.settings.show[k] && row[k]).map(k => row[k]);
+}
+// Segunda línea de cada carta en Colección
+function collDetails(card) {
+  const txt = {
+    num: card.num && tr('Nº') + ' ' + card.num,
+    set: card.set,
+    type: typesText(card, '/'),
+    dex: card.dex && card.dex !== '-' && '#' + card.dex,
+    dups: card.dups > 0 && 'Dups. ' + card.dups,
+  };
+  return state.settings.showCollOrder.filter(k => state.settings.showColl[k] && txt[k]).map(k => txt[k]).join(' · ');
 }
 function fmtWhen(ts) {
   const d = new Date(ts);
@@ -661,7 +680,7 @@ function renderPool() {
   $('#poolList').innerHTML = list.length ? list.map(c => `
     <li data-id="${esc(c.id)}" class="${c.unavailable ? 'unavail' : ''}">${miniCard(c)}
       <div class="li-main"><div class="li-name">${esc(c.name)}</div>
-      <div class="li-sub">${c.unavailable ? `<span class="na-tag">${tr('No disponible')}</span>` : ''}${esc([c.set, c.num && tr('Nº') + ' ' + c.num, c.dex && c.dex !== '-' && '#' + c.dex, typesText(c, '/'), c.dups > 0 && 'Dups. ' + c.dups].filter(Boolean).join(' · '))}</div></div>
+      <div class="li-sub">${c.unavailable ? `<span class="na-tag">${tr('No disponible')}</span>` : ''}${esc(collDetails(c))}</div></div>
       ${custom ? '<span class="grip" aria-hidden="true">⋮⋮</span>' : ''}</li>`).join('')
     : `<li class="empty-row">${tr('Sin cartas')}</li>`;
   const info = [];
@@ -734,16 +753,19 @@ for (const id of ['dexFrom', 'dexTo']) $('#' + id).addEventListener('input', e =
 const poolUl = $('#poolList');
 let press = null, drag = null, suppressClick = false;
 
-poolUl.addEventListener('contextmenu', e => e.preventDefault());
-poolUl.addEventListener('pointerdown', e => {
+// ul: lista con li[data-id]; opts.blocked() devuelve un aviso si no se puede mover; opts.drop(id, idDestino, después)
+function sortable(ul, opts) {
+ul.addEventListener('contextmenu', e => e.preventDefault());
+ul.addEventListener('pointerdown', e => {
   if (e.button !== 0 || drag) return;
   const li = e.target.closest('li[data-id]'); if (!li) return;
-  press = { li, x: e.clientX, y: e.clientY, pid: e.pointerId, timer: setTimeout(() => startDrag(), 380) };
+  press = { ul, opts, li, x: e.clientX, y: e.clientY, pid: e.pointerId, timer: setTimeout(() => startDrag(), 380) };
 });
-poolUl.addEventListener('pointermove', e => {
+ul.addEventListener('pointermove', e => {
   if (drag) { drag.clientY = e.clientY; updateDrag(); return; }
   if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) cancelPress();
 });
+}
 function pointerEnd() {
   if (drag) return endDrag();
   cancelPress();
@@ -760,16 +782,14 @@ function startDrag() {
   const p = press; press = null;
   if (!p) return;
   suppressClick = true;
-  if (state.settings.sortBy !== 'custom') {
-    toast(tr('Para mover cartas, elige «Mi orden» en Ordenar'));
-    return;
-  }
-  const items = Array.from(poolUl.querySelectorAll('li[data-id]'));
+  const why = p.opts.blocked && p.opts.blocked();
+  if (why) return toast(why);
+  const items = Array.from(p.ul.querySelectorAll('li[data-id]'));
   const rects = items.map(li => { const r = li.getBoundingClientRect(); return { top: r.top + scrollY, h: r.height }; });
   const idx = items.indexOf(p.li);
-  drag = { li: p.li, items, rects, idx, newIdx: idx, startY: p.y + scrollY, clientY: p.y };
+  drag = { ul: p.ul, opts: p.opts, li: p.li, items, rects, idx, newIdx: idx, startY: p.y + scrollY, clientY: p.y };
   try { p.li.setPointerCapture(p.pid); } catch (e) {}
-  poolUl.classList.add('dragging-on');
+  p.ul.classList.add('dragging-on');
   p.li.classList.add('dragging');
   if (navigator.vibrate) navigator.vibrate(12);
   updateDrag();
@@ -798,20 +818,20 @@ function autoScroll() {
 }
 function endDrag() {
   const d = drag; drag = null;
-  poolUl.classList.remove('dragging-on');
+  d.ul.classList.remove('dragging-on');
   d.items.forEach(li => { li.style.transform = ''; li.classList.remove('dragging'); });
-  if (d.newIdx !== d.idx) {
-    const movedId = d.li.dataset.id, targetId = d.items[d.newIdx].dataset.id;
-    const moved = cardById(movedId);
-    state.cards = state.cards.filter(c => c.id !== movedId);
-    let at = state.cards.findIndex(c => c.id === targetId);
-    if (d.newIdx > d.idx) at += 1;
-    state.cards.splice(at, 0, moved);
-    save();
-    renderPool();
-  }
+  if (d.newIdx !== d.idx) d.opts.drop(d.li.dataset.id, d.items[d.newIdx].dataset.id, d.newIdx > d.idx);
   setTimeout(() => { suppressClick = false; }, 350);
 }
+sortable(poolUl, {
+  blocked: () => state.settings.sortBy !== 'custom' && tr('Para mover cartas, elige «Mi orden» en Ordenar'),
+  drop(movedId, targetId, after) {
+    const moved = cardById(movedId);
+    state.cards = state.cards.filter(c => c.id !== movedId);
+    state.cards.splice(state.cards.findIndex(c => c.id === targetId) + (after ? 1 : 0), 0, moved);
+    save(); renderPool();
+  },
+});
 
 /* ----- Añadir / editar ----- */
 const dlgCard = $('#dlgCard'), formCard = $('#formCard');
@@ -950,7 +970,7 @@ function fillSettings() {
   $('#spinSecs').value = s.spinSecs;
   renderBacks();
   $('#spinVal').textContent = fmtSecs(s.spinSecs);
-  $$('[data-show]').forEach(cb => cb.checked = !!s.show[cb.dataset.show]);
+  renderShowLists();
   $$('#fWeekdays button').forEach(b => b.classList.toggle('on', s.weekdays.includes(+b.dataset.d)));
   renderTimes(); syncSchedUI(); renderNotifNote(); renderNext(); renderLookSettings();
   renderBackupNote();
@@ -961,6 +981,34 @@ $('#langSel').addEventListener('click', e => {
   save(); applyLang(); fillSettings(); renderPool();
   if (!spinning) { showIdle(); $('#pickEyebrow').innerHTML = '&nbsp;'; }
 });
+
+/* ----- Información de las cartas: qué se ve y en qué orden ----- */
+const SHOW_LABEL = { num: 'Nº', set: 'Expansión', type: 'Tipo', dex: 'Nº Pokédex', dups: 'Dups. (duplicados)' };
+const SHOW_LISTS = [['#showPick', 'show', 'showOrder'], ['#showColl', 'showColl', 'showCollOrder']];
+// En la carta elegida el Nº Pokédex va siempre en la esquina, así que ahí no se ordena
+const showPinned = (key, k) => key === 'show' && k === 'dex';
+function renderShowLists() {
+  const s = state.settings;
+  for (const [sel, key, okey] of SHOW_LISTS) {
+    const order = s[okey].filter(k => !showPinned(key, k)).concat(s[okey].filter(k => showPinned(key, k)));
+    $(sel).innerHTML = order.map(k => {
+      const pin = showPinned(key, k);
+      return `<li ${pin ? '' : `data-id="${k}"`}><label class="row check"><input type="checkbox" data-show="${k}" ${s[key][k] ? 'checked' : ''}><span>${tr(SHOW_LABEL[k])}</span></label>${pin ? `<small>${tr('en la esquina')}</small>` : '<span class="grip" aria-hidden="true">⋮⋮</span>'}</li>`;
+    }).join('');
+  }
+}
+for (const [sel, key, okey] of SHOW_LISTS) {
+  const ul = $(sel);
+  sortable(ul, { drop(moved, target, after) {
+    const o = state.settings[okey].filter(k => k !== moved);
+    o.splice(o.indexOf(target) + (after ? 1 : 0), 0, moved);
+    state.settings[okey] = o;
+    save(); renderShowLists();
+  } });
+  // Al soltar tras arrastrar, que no se marque ni desmarque la casilla
+  ul.addEventListener('click', e => { if (suppressClick) { e.preventDefault(); e.stopPropagation(); } }, true);
+  ul.addEventListener('change', e => { const k = e.target.dataset.show; if (k) { state.settings[key][k] = e.target.checked; save(); } });
+}
 
 /* ----- Sorteo filtrado ----- */
 const DRAW_KEYS = { group: 'drawGroups', type: 'drawTypes', set: 'drawSets' };
@@ -1067,7 +1115,6 @@ $('#spinSecs').addEventListener('input', e => {
 $('#spinSecs').addEventListener('change', save);
 $('#calWeeks').addEventListener('change', e => { state.settings.calWeeks = +e.target.value; save(); });
 $('#btnCalendar').addEventListener('click', exportCalendar);
-$$('[data-show]').forEach(cb => cb.addEventListener('change', () => { state.settings.show[cb.dataset.show] = cb.checked; save(); }));
 
 /* ----- Apariencia ----- */
 function renderSummaries() {
